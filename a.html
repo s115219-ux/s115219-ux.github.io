@@ -407,3 +407,173 @@ function drawGift(obs) {
   const { x, y, width, height, palette } = obs;
   const topY = y - height;
 
+  ctx.fillStyle = palette.box;
+  ctx.fillRect(x, topY, width, height);
+
+  ctx.fillStyle = palette.ribbon;
+  ctx.fillRect(x + width / 2 - 2, topY, 4, height);
+  ctx.fillRect(x, topY + height / 2 - 2, width, 4);
+
+  ctx.fillRect(x + width / 2 - 5, topY - 3, 4, 3);
+  ctx.fillRect(x + width / 2 + 1, topY - 3, 4, 3);
+}
+
+function update() {
+  frameCount++;
+
+  snowflakes.forEach(s => {
+    s.y += s.speedY;
+    s.x += s.speedX - (gameState === 'PLAYING' ? 0.5 * speedMultiplier : 0.2);
+    if (s.y > canvas.height) {
+      s.y = -5;
+      s.x = Math.random() * canvas.width;
+    }
+    if (s.x < 0) s.x = canvas.width;
+    if (s.x > canvas.width) s.x = 0;
+  });
+
+  santaSleigh.x += santaSleigh.speed;
+  if (santaSleigh.x > canvas.width + 60) {
+    santaSleigh.x = -180;
+  }
+
+  if (gameState !== 'PLAYING') return;
+
+  score += 0.15 * speedMultiplier;
+  const currentScoreInt = Math.floor(score);
+  speedMultiplier = 1.0 + Math.floor(currentScoreInt / 100) * 0.1;
+  const currentSpeed = BASE_SPEED * speedMultiplier;
+
+  bgTrees.forEach(tree => {
+    tree.x -= currentSpeed * 0.35;
+    if (tree.x < -50) {
+      tree.x = canvas.width + 50 + Math.random() * 80;
+    }
+  });
+
+  if (snowman.isJumping) {
+    snowman.y += snowman.vy;
+    snowman.vy += GRAVITY;
+    if (snowman.y >= GROUND_Y) {
+      snowman.y = GROUND_Y;
+      snowman.vy = 0;
+      snowman.isJumping = false;
+    }
+  }
+
+  spawnTimer--;
+  if (spawnTimer <= 0) {
+    const isAirGift = currentScoreInt > 40 && Math.random() < 0.38;
+    if (isAirGift) {
+      const flyHigh = Math.random() < 0.65;
+      const palette = giftPalettes[Math.floor(Math.random() * giftPalettes.length)];
+      obstacles.push({
+        type: 'GIFT',
+        x: canvas.width + 20,
+        y: flyHigh ? GROUND_Y - 30 : GROUND_Y - 14,
+        width: 24,
+        height: 22,
+        palette
+      });
+    } else {
+      const isWide = Math.random() < 0.35;
+      obstacles.push({
+        type: 'HOUSE',
+        x: canvas.width + 20,
+        y: GROUND_Y,
+        width: isWide ? 44 : 30,
+        height: isWide ? 36 : 42
+      });
+    }
+    const minGap = Math.max(48, Math.floor(95 / speedMultiplier));
+    spawnTimer = minGap + Math.floor(Math.random() * 45);
+  }
+
+  const pad = 4;
+  const pLeft = snowman.x + pad;
+  const pRight = snowman.x + snowman.width - pad;
+  const pTop = snowman.y - snowman.height + pad;
+  const pBottom = snowman.y - pad;
+
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    const obs = obstacles[i];
+    obs.x -= currentSpeed;
+
+    const oLeft = obs.x + 3;
+    const oRight = obs.x + obs.width - 3;
+    const oTop = obs.y - obs.height + 3;
+    const oBottom = obs.y - 2;
+
+    if (pRight > oLeft && pLeft < oRight && pBottom > oTop && pTop < oBottom) {
+      gameState = 'GAMEOVER';
+      if (currentScoreInt > highScore) {
+        highScore = currentScoreInt;
+        localStorage.setItem('xmas_snowman_highscore', highScore.toString());
+      }
+    }
+
+    if (obs.x + obs.width < -20) {
+      obstacles.splice(i, 1);
+    }
+  }
+}
+
+function drawUI() {
+  const currentScoreInt = Math.floor(score);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 16px "Courier New", monospace';
+  ctx.textAlign = 'right';
+
+  const scoreStr = String(currentScoreInt).padStart(5, '0');
+  const hiStr = String(highScore).padStart(5, '0');
+  ctx.fillText(`SPEED ${speedMultiplier.toFixed(1)}x   HI ${hiStr}   ${scoreStr}`, canvas.width - 20, 28);
+
+  if (gameState === 'START') {
+    ctx.fillStyle = 'rgba(7, 13, 25, 0.55)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 22px "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('按 空白鍵 或 點擊畫面 開始聖誕跑酷', canvas.width / 2, canvas.height / 2);
+  } else if (gameState === 'GAMEOVER') {
+    ctx.fillStyle = 'rgba(7, 13, 25, 0.65)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#f87171';
+    ctx.font = 'bold 26px "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 14);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 16px "Courier New", monospace';
+    ctx.fillText('按 空白鍵 或 點擊畫面 重新挑戰', canvas.width / 2, canvas.height / 2 + 18);
+  }
+}
+
+function loop() {
+  update();
+  drawBackground();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+  snowflakes.forEach(s => {
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  obstacles.forEach(obs => {
+    if (obs.type === 'HOUSE') {
+      drawHouse(obs);
+    } else {
+      drawGift(obs);
+    }
+  });
+
+  drawSnowman();
+  drawUI();
+
+  requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+</body>
+</html>
