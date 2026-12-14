@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>聖誕夜空雪人跑酷</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  body {
+    background-color: #070d19;
+    color: #ffffff;
+    font-family: 'Courier New', Courier, monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    overflow: hidden;
+  }
+  h1 {
+    font-size: 1.5rem;
+    margin-bottom: 12px;
+    letter-spacing: 2px;
+    color: #f8fafc;
+    text-shadow: 0 2px 8px rgba(56, 189, 248, 0.4);
+  }
+  #game-container {
+    position: relative;
+    width: 100%;
+    max-width: 800px;
+    border: 3px solid #1e293b;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
+    background: #0b162c;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    image-rendering: pixelated;
+  }
+  .controls-hint {
+    margin-top: 14px;
+    font-size: 0.9rem;
+    color: #94a3b8;
+    text-align: center;
+    line-height: 1.6;
+  }
+  .mobile-btns {
+    display: none;
+    margin-top: 14px;
+    gap: 20px;
+  }
+  .mobile-btns button {
+    padding: 14px 28px;
+    font-size: 1rem;
+    font-weight: bold;
+    border: none;
+    border-radius: 8px;
+    background: #1e293b;
+    color: #fff;
+    border: 1px solid #334155;
+    active: background #334155;
+  }
+  @media (max-width: 640px) {
+    .mobile-btns {
+      display: flex;
+    }
+  }
+</style>
+</head>
+<body>
+
+  <h1>🎄 聖誕夜空雪人跑酷 🎅</h1>
+
+  <div id="game-container">
+    <canvas id="gameCanvas" width="800" height="300"></canvas>
+  </div>
+
+  <div class="controls-hint">
+    按 <b>空白鍵 / 向上鍵 (↑) / 點擊畫面</b> 跳躍 ｜ 按住 <b>向下鍵 (↓)</b> 蹲下閃避禮物
+  </div>
+
+  <div class="mobile-btns">
+    <button id="btnJump">跳躍 (↑)</button>
+    <button id="btnDuck">蹲下 (↓)</button>
+  </div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+const GROUND_Y = 255;
+const BASE_SPEED = 5.5;
+const GRAVITY = 0.65;
+const JUMP_FORCE = -11.5;
+
+let gameState = 'START'; // START, PLAYING, GAMEOVER
+let score = 0;
+let highScore = parseInt(localStorage.getItem('xmas_snowman_highscore') || '0', 10);
+let speedMultiplier = 1.0;
+let frameCount = 0;
+
+// 飄雪粒子
+const snowflakes = Array.from({ length: 70 }, () => ({
+  x: Math.random() * canvas.width,
+  y: Math.random() * canvas.height,
+  r: Math.random() * 2.5 + 1,
+  speedY: Math.random() * 1.2 + 0.6,
+  speedX: Math.random() * 0.6 - 0.3
+}));
+
+// 背景聖誕樹
+const bgTrees = [
+  { x: 120, scale: 0.9 },
+  { x: 360, scale: 1.1 },
+  { x: 620, scale: 0.85 },
+  { x: 840, scale: 1.0 }
+];
+
+// 聖誕老人與麋鹿雪橇
+const santaSleigh = {
+  x: -160,
+  y: 42,
+  speed: 1.2
+};
+
+// 苗條戴聖誕帽雪人
+const snowman = {
+  x: 65,
+  y: GROUND_Y,
+  vy: 0,
+  isJumping: false,
+  isDucking: false,
+  get width() { return this.isDucking ? 26 : 20; },
+  get height() { return this.isDucking ? 26 : 48; }
+};
+
+let obstacles = [];
+let spawnTimer = 0;
+
+// 禮物盒顏色組合
+const giftPalettes = [
+  { box: '#ef4444', ribbon: '#facc15' }, // 紅盒黃帶
+  { box: '#22c55e', ribbon: '#ef4444' }, // 綠盒紅帶
+  { box: '#3b82f6', ribbon: '#f8fafc' }, // 藍盒白帶
+  { box: '#a855f7', ribbon: '#fde047' }, // 紫盒金帶
+  { box: '#f97316', ribbon: '#ffffff' }  // 橘盒白帶
+];
+
+function resetGame() {
+  score = 0;
+  speedMultiplier = 1.0;
+  frameCount = 0;
+  obstacles = [];
+  spawnTimer = 60;
+  snowman.y = GROUND_Y;
+  snowman.vy = 0;
+  snowman.isJumping = false;
+  snowman.isDucking = false;
+  gameState = 'PLAYING';
+}
+
+function jump() {
+  if (gameState === 'START' || gameState === 'GAMEOVER') {
+    resetGame();
+    return;
+  }
+  if (!snowman.isJumping && !snowman.isDucking) {
+    snowman.vy = JUMP_FORCE;
+    snowman.isJumping = true;
+  }
+}
+
+function setDuck(state) {
+  if (gameState !== 'PLAYING') return;
+  snowman.isDucking = state;
+  if (state && snowman.isJumping) {
+    snowman.vy += 4; // 空中快速下墜
+  }
+}
+
+// 鍵盤與觸控監聽
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' || e.code === 'ArrowUp') {
+    e.preventDefault();
+    jump();
+  } else if (e.code === 'ArrowDown') {
+    e.preventDefault();
+    setDuck(true);
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'ArrowDown') {
+    setDuck(false);
+  }
+});
+
+canvas.addEventListener('mousedown', jump);
+canvas.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  jump();
+}, { passive: false });
+
+const btnJump = document.getElementById('btnJump');
+const btnDuck = document.getElementById('btnDuck');
+btnJump.addEventListener('touchstart', (e) => { e.preventDefault(); jump(); });
+btnDuck.addEventListener('touchstart', (e) => { e.preventDefault(); setDuck(true); });
+btnDuck.addEventListener('touchend', (e) => { e.preventDefault(); setDuck(false); });
+
+// 繪製深藍夜空與背景元素
+function drawBackground() {
+  // 深藍夜空漸層
+  const grad = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+  grad.addColorStop(0, '#070f24');
+  grad.addColorStop(1, '#13274f');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, canvas.width, GROUND_Y);
+
+  // 遠處背景聖誕樹
+  bgTrees.forEach(tree => {
+    const s = tree.scale;
+    const tx = tree.x;
+    const ty = GROUND_Y;
+
+    // 樹幹
+    ctx.fillStyle = '#451a03';
+    ctx.fillRect(tx - 4 * s, ty - 12 * s, 8 * s, 12 * s);
+
+    // 三層樹冠
+    ctx.fillStyle = '#064e3b';
+    for (let i = 0; i < 3; i++) {
+      const layerW = (36 - i * 8) * s;
+      const layerH = 18 * s;
+      const layerY = ty - (12 + i * 13) * s;
+      ctx.beginPath();
+      ctx.moveTo(tx, layerY - layerH);
+      ctx.lineTo(tx - layerW / 2, layerY);
+      ctx.lineTo(tx + layerW / 2, layerY);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // 樹頂小星星
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(tx - 2 * s, ty - 52 * s, 4 * s, 4 * s);
+  });
+
+  // 繪製空中移動的麋鹿雪橇與聖誕老公公
+  drawSantaSleigh(santaSleigh.x, santaSleigh.y);
+
+  // 雪地地面
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(0, GROUND_Y, canvas.width, canvas.height - GROUND_Y);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, GROUND_Y, canvas.width, 6);
+}
+
+function drawSantaSleigh(x, y) {
+  // 麋鹿 (右側帶頭)
+  const deerX = x + 75;
+  ctx.fillStyle = '#92400e';
+  ctx.fillRect(deerX, y + 8, 18, 10); // 身體
+  ctx.fillRect(deerX + 14, y + 2, 7, 8); // 頭頸
+  // 鹿角
+  ctx.fillStyle = '#fde68a';
+  ctx.fillRect(deerX + 16, y - 3, 2, 5);
+  ctx.fillRect(deerX + 19, y - 2, 2, 4);
+  // 紅鼻子
+  ctx.fillStyle = '#ef4444';
+  ctx.fillRect(deerX + 21, y + 5, 3, 3);
+  // 腿
+  ctx.fillStyle = '#78350f';
+  const legOffset = Math.floor(frameCount / 8) % 2 === 0 ? 2 : -2;
+  ctx.fillRect(deerX + 2, y + 18, 3, 6 + legOffset);
+  ctx.fillRect(deerX + 13, y + 18, 3, 6 - legOffset);
+
+  // 韁繩
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x + 48, y + 12);
+  ctx.lineTo(deerX + 14, y + 8);
+  ctx.stroke();
+
+  // 雪橇
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(x + 12, y + 10, 36, 10);
+  ctx.fillRect(x + 8, y + 6, 8, 12);
+  // 雪橇滑軌
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(x + 8, y + 22, 44, 2);
+  ctx.fillRect(x + 50, y + 19, 4, 3);
+
+  // 聖誕老公公
+  ctx.fillStyle = '#ef4444';
+  ctx.fillRect(x + 24, y + 1, 12, 10); // 身體
+  ctx.fillStyle = '#fecaca';
+  ctx.fillRect(x + 27, y - 5, 7, 6); // 臉
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(x + 28, y - 1, 7, 4); // 鬍子
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(x + 26, y - 9, 8, 4); // 聖誕帽
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(x + 24, y - 9, 3, 3); // 帽球
+}
+
+// 繪製修長苗條且戴聖誕帽的雪人
+function drawSnowman() {
+  const x = snowman.x;
+  const y = snowman.y;
+
+  if (snowman.isDucking) {
+    // 蹲下壓縮姿態
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(x + 13, y - 8, 13, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(x + 15, y - 18, 9, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 眼睛與紅鼻子
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(x + 19, y - 20, 2, 2);
+    ctx.fillStyle = '#f97316';
+    ctx.fillRect(x + 22, y - 18, 5, 2);
+
+    // 聖誕帽
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.moveTo(x + 8, y - 23);
+    ctx.lineTo(x + 22, y - 23);
+    ctx.lineTo(x + 12, y - 32);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x + 7, y - 24, 16, 3);
+    ctx.fillRect(x + 10, y - 34, 4, 4);
+    return;
+  }
+
+  // 站立苗條三節雪球
+  ctx.fillStyle = '#ffffff';
+  // 下身 (修長橢圓)
+  ctx.beginPath();
+  ctx.ellipse(x + 10, y - 11, 9, 11, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // 中身 (更苗條)
+  ctx.beginPath();
+  ctx.ellipse(x + 10, y - 27, 7, 9, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // 頭部
+  ctx.beginPath();
+  ctx.ellipse(x + 10, y - 40, 6, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 鈕扣
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(x + 12, y - 30, 2, 2);
+  ctx.fillRect(x + 12, y - 24, 2, 2);
+
+  // 眼睛與胡蘿蔔鼻子
+  ctx.fillRect(x + 13, y - 42, 2, 2);
+  ctx.fillStyle = '#f97316';
+  ctx.fillRect(x + 15, y - 40, 5, 2);
+
+  // 紅色聖誕帽
+  ctx.fillStyle = '#dc2626';
+  ctx.beginPath();
+  ctx.moveTo(x + 4, y - 45);
+  ctx.lineTo(x + 16, y - 45);
+  ctx.lineTo(x + 8, y - 56);
+  ctx.closePath();
+  ctx.fill();
+  // 帽緣與白毛球
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(x + 3, y - 46, 14, 3);
+  ctx.fillRect(x + 6, y - 58, 4, 4);
+}
+
+// 繪製紅屋頂白色房子 + 聖誕裝飾
+function drawHouse(obs) {
+  const { x, y, width, height } = obs;
+  const roofH = Math.floor(height * 0.42);
+  const bodyH = height - roofH;
+  const bodyY = y - bodyH;
+
+  // 白色牆身
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(x + 3, bodyY, width - 6, bodyH);
+
+  // 暖黃色窗戶
+  ctx.fillStyle = '#fde047';
+  ctx.fillRect(x + 7, bodyY + 6, 7, 7);
+  if (width > 34) {
+    ctx.fillRect(x + width - 14, bodyY + 6, 7, 7);
+  }
+
+  // 紅色屋頂
+  ctx.fillStyle = '#dc2626';
+  ctx.beginPath();
+  ctx.moveTo(x + width / 2, y - height);
+  ctx.lineTo(x - 2, bodyY);
+  ctx.lineTo(x + width + 2, bodyY);
+  ctx.closePath();
+  ctx.fill();
+
+  // 屋頂積雪邊緣
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(x, bodyY - 2, width, 3);
+
+  // 屋簷聖誕彩燈 (紅、綠、黃交替閃爍)
+  const lightColors = ['#ef4444', '#22c55e', '#facc15', '#38bdf8'];
+請謹慎使用程式碼。
+const blink = Math.floor(frameCount / 15);
+for (let lx = x + 3; lx < x + width - 3; lx += 6) {
+ctx.fillStyle = lightColors[(lx + blink) % lightColors.length];
+ctx.fillRect(lx, bodyY + 1, 3, 3);
+}
+// 門口聖誕花圈
+const wreathX = x + width / 2;
+const wreathY = bodyY + bodyH - 8;
+ctx.strokeStyle = '#16a34a';
+ctx.lineWidth = 2.5;
+ctx.beginPath();
+ctx.arc(wreathX, wreathY, 4, 0, Math.PI * 2);
+ctx.stroke();
+ctx.fillStyle = '#ef4444';
+ctx.fillRect(wreathX - 1, wreathY - 5, 2, 2); // 花圈紅蝴蝶結
+}
+// 繪製空中彩色聖誕禮物盒
+function drawGift(obs) {
+const { x, y, width, height, palette } = obs;
+const topY = y - height;
+// 禮物盒本體
+ctx.fillStyle = palette.box;
+ctx.fillRect(x, topY, width, height);
+// 十字緞帶
+ctx.fillStyle = palette.ribbon;
+ctx.fillRect(x + width / 2 - 2, topY, 4, height);
+ctx.fillRect(x, topY + height / 2 - 2, width, 4);
+// 頂部蝴蝶結
+ctx.fillRect(x + width / 2 - 5, topY - 3, 4, 3);
+ctx.fillRect(x + width / 2 + 1, topY - 3, 4, 3);
+}
+function update() {
+frameCount++;
+// 更新雪花
+snowflakes.forEach(s => {
+s.y += s.speedY;
+s.x += s.speedX - (gameState === 'PLAYING' ? 0.5 * speedMultiplier : 0.2);
+if (s.y > canvas.height) {
+s.y = -5;
+s.x = Math.random() * canvas.width;
+}
+if (s.x < 0) s.x = canvas.width;
+if (s.x > canvas.width) s.x = 0;
+});
+// 更新聖誕老人雪橇
+santaSleigh.x += santaSleigh.speed;
+if (santaSleigh.x > canvas.width + 60) {
+santaSleigh.x = -180;
+}
+if (gameState !== 'PLAYING') return;
+// 分數與速度倍率 (每增加 100 分提升 0.1 倍)
+score += 0.15 * speedMultiplier;
+const currentScoreInt = Math.floor(score);
+speedMultiplier = 1.0 + Math.floor(currentScoreInt / 100) * 0.1;
+const currentSpeed = BASE_SPEED * speedMultiplier;
+// 背景樹視差移動
+bgTrees.forEach(tree => {
+tree.x -= currentSpeed * 0.35;
+if (tree.x < -50) {
+tree.x = canvas.width + 50 + Math.random() * 80;
+}
+});
+// 更新雪人物理跳躍
+if (snowman.isJumping) {
+snowman.y += snowman.vy;
+snowman.vy += GRAVITY;
+if (snowman.y >= GROUND_Y) {
+snowman.y = GROUND_Y;
+snowman.vy = 0;
+snowman.isJumping = false;
+}
+}
+// 生成障礙物
+spawnTimer--;
+if (spawnTimer <= 0) {
+const isAirGift = currentScoreInt > 40 && Math.random() < 0.38;
+if (isAirGift) {
+// 空中彩色禮物盒 (高空需蹲下，或中空可跳躍/蹲下)
+const flyHigh = Math.random() < 0.65;
+const palette = giftPalettes[Math.floor(Math.random() * giftPalettes.length)];
+obstacles.push({
+type: 'GIFT',
+x: canvas.width + 20,
+y: flyHigh ? GROUND_Y - 30 : GROUND_Y - 14,
+width: 24,
+height: 22,
+palette
+});
+} else {
+// 地面紅屋頂白色聖誕房子
+const isWide = Math.random() < 0.35;
+obstacles.push({
+type: 'HOUSE',
+x: canvas.width + 20,
+y: GROUND_Y,
+width: isWide ? 44 : 30,
+height: isWide ? 36 : 42
+});
+}
+const minGap = Math.max(48, Math.floor(95 / speedMultiplier));
+spawnTimer = minGap + Math.floor(Math.random() * 45);
+}
+// 更新與檢測碰撞
+const pad = 4; // 寬容碰撞邊距
+const pLeft = snowman.x + pad;
+const pRight = snowman.x + snowman.width - pad;
+const pTop = snowman.y - snowman.height + pad;
+const pBottom = snowman.y - pad;
+for (let i = obstacles.length - 1; i >= 0; i--) {
+const obs = obstacles[i];
+obs.x -= currentSpeed;
+const oLeft = obs.x + 3;
+const oRight = obs.x + obs.width - 3;
+const oTop = obs.y - obs.height + 3;
+const oBottom = obs.y - 2;
+if (pRight > oLeft && pLeft < oRight && pBottom > oTop && pTop < oBottom) {
+gameState = 'GAMEOVER';
+if (currentScoreInt > highScore) {
+highScore = currentScoreInt;
+localStorage.setItem('xmas_snowman_highscore', highScore.toString());
+}
+}
+if (obs.x + obs.width < -20) {
+obstacles.splice(i, 1);
+}
+}
+}
+function drawUI() {
+const currentScoreInt = Math.floor(score);
+ctx.fillStyle = '#f8fafc';
+ctx.font = 'bold 16px "Courier New", monospace';
+ctx.textAlign = 'right';
+const scoreStr = String(currentScoreInt).padStart(5, '0');
+const hiStr = String(highScore).padStart(5, '0');
+ctx.fillText(SPEED ${speedMultiplier.toFixed(1)}x   HI ${hiStr}   ${scoreStr}, canvas.width - 20, 28);
+if (gameState === 'START') {
+ctx.fillStyle = 'rgba(7, 13, 25, 0.55)';
+ctx.fillRect(0, 0, canvas.width, canvas.height);
+ctx.fillStyle = '#ffffff';
+ctx.font = 'bold 22px "Courier New", monospace';
+ctx.textAlign = 'center';
+ctx.fillText('按 空白鍵 或 點擊畫面 開始聖誕跑酷', canvas.width / 2, canvas.height / 2);
+} else if (gameState === 'GAMEOVER') {
+ctx.fillStyle = 'rgba(7, 13, 25, 0.65)';
+ctx.fillRect(0, 0, canvas.width, canvas.height);
+ctx.fillStyle = '#f87171';
+ctx.font = 'bold 26px "Courier New", monospace';
+ctx.textAlign = 'center';
+ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 14);
+ctx.fillStyle = '#f8fafc';
+ctx.font = 'bold 16px "Courier New", monospace';
+ctx.fillText('按 空白鍵 或 點擊畫面 重新挑戰', canvas.width / 2, canvas.height / 2 + 18);
+}
+}
+function loop() {
+update();
+drawBackground();
+// 繪製雪花
+ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+snowflakes.forEach(s => {
+ctx.beginPath();
+ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+ctx.fill();
+});
+// 繪製障礙物
+obstacles.forEach(obs => {
+if (obs.type === 'HOUSE') {
+drawHouse(obs);
+} else {
+drawGift(obs);
+}
+});
+drawSnowman();
+drawUI();
+requestAnimationFrame(loop);
+}
+loop();
